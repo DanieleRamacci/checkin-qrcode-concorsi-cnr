@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-11
 
-**Status**: Draft — in attesa della verifica dei permessi (User Story 1)
+**Status**: Draft — prima verifica permessi fatta il 2026-12-11 (segretario): `commission`, `rdp`, `registry` rispondono 401; vedi [verifica-permessi.md](verifica-permessi.md)
 
 **Input**: User description: "Aprire una spec per la migrazione alle nuove API di
 Selezioni Online, o a quelle che potremmo usare per non fare i trick, sempre se
