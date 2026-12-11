@@ -4,7 +4,17 @@ import { RouterLink } from '@angular/router';
 import { ApiClient } from '../../core/api-client';
 import { AuthService } from '../../core/auth.service';
 
-interface TestAccess { base_url: string; cookie_name: string; cookie_value: string; csrf_header: string; csrf_token: string; }
+interface TestAccess {
+  base_url: string;
+  cookie_name: string;
+  cookie_value: string;
+  csrf_header: string;
+  csrf_token: string;
+  oidc_access_token: string | null;
+  oidc_expires_at: number | null;
+  oidc_claims: Record<string, unknown>;
+  selezioni_online_url: string;
+}
 
 @Component({
   selector: 'app-personal-area',
@@ -50,7 +60,10 @@ interface TestAccess { base_url: string; cookie_name: string; cookie_value: stri
               <div class="card-body">
                 <dl>
                   <dt>Token CSRF</dt>
-                  <dd><code>{{ user()?.csrf_token || '-' }}</code></dd>
+                  <dd>
+                    <code>{{ user()?.csrf_token || '-' }}</code>
+                    <span class="d-block small text-muted mt-1">Protegge i moduli: non è il token di sessione né quello SSO.</span>
+                  </dd>
                 </dl>
                 <button
                   class="btn btn-outline-primary btn-sm"
@@ -83,6 +96,25 @@ interface TestAccess { base_url: string; cookie_name: string; cookie_value: stri
                       <button class="btn btn-primary btn-sm" type="button" (click)="copyTestAccess(access)">Copia accesso API</button>
                       <button class="btn btn-outline-secondary btn-sm" type="button" (click)="testAccess.set(null)">Nascondi</button>
                     </div>
+
+                    <h2 class="h6 mt-4 mb-2">Token SSO per Selezioni Online</h2>
+                    @if (access.oidc_access_token) {
+                      <p class="small mb-2">Token completo dell’utente (scade {{ expiryLabel(access.oidc_expires_at) }}). Serve per provare le API di Selezioni Online con i tuoi permessi.</p>
+                      <code class="app-token user-select-all" data-testid="sso-token">{{ access.oidc_access_token }}</code>
+                      <dl class="app-access-data my-3" data-testid="sso-claims">
+                        @for (claim of claimRows(access.oidc_claims); track claim.key) {
+                          <dt>{{ claim.key }}</dt><dd><code>{{ claim.value }}</code></dd>
+                        }
+                      </dl>
+                      <p class="small mb-1">Prova veloce (elenco dei tuoi bandi come commissario):</p>
+                      <code class="app-token user-select-all mb-3">{{ curlExample(access) }}</code>
+                      <div class="d-flex flex-wrap gap-2">
+                        <button class="btn btn-primary btn-sm" type="button" (click)="copySsoToken(access)">Copia token SSO</button>
+                        <button class="btn btn-outline-primary btn-sm" type="button" (click)="copyText(curlExample(access), 'Comando di prova copiato.')">Copia comando di prova</button>
+                      </div>
+                    } @else {
+                      <p class="small mb-0" data-testid="sso-token-missing">Token SSO non disponibile: esci e rientra per ottenerne uno nuovo.</p>
+                    }
                   } @else {
                     <button class="btn btn-outline-primary btn-sm" type="button" [disabled]="testAccessLoading()" (click)="loadTestAccess()">Mostra accesso API</button>
                   }
@@ -110,6 +142,7 @@ interface TestAccess { base_url: string; cookie_name: string; cookie_value: stri
     .app-access-data dt { font-weight: 600; }
     .app-access-data dd { margin: 0; min-width: 0; }
     .app-access-data code { display: block; padding: 4px 6px; border-radius: 4px; background: #f3f5f7; overflow-wrap: anywhere; }
+    .app-token { display: block; max-height: 10rem; overflow: auto; padding: 6px 8px; border-radius: 4px; background: #f3f5f7; overflow-wrap: anywhere; white-space: pre-wrap; }
     .json-box {
       max-height: 24rem;
       overflow: auto;
@@ -147,6 +180,41 @@ export class PersonalAreaComponent {
     } catch {
       this.testAccessMessage.set('Copia non riuscita: seleziona i valori e copiali a mano.');
     }
+  }
+
+  copySsoToken(access: TestAccess): Promise<void> {
+    return this.copyText(access.oidc_access_token ?? '', 'Token SSO copiato. Ricordati di premere Esci a fine test.');
+  }
+
+  async copyText(text: string, done: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.testAccessMessage.set(done);
+    } catch {
+      this.testAccessMessage.set('Copia non riuscita: seleziona il testo e copialo a mano.');
+    }
+  }
+
+  /** Comando curl verso Selezioni Online con il token dell'utente. */
+  curlExample(access: TestAccess): string {
+    return `curl -H "Authorization: Bearer ${access.oidc_access_token}" -H "Accept: application/json" ${access.selezioni_online_url}/openapi/v1/call/commissions`;
+  }
+
+  claimRows(claims: Record<string, unknown>): { key: string; value: string }[] {
+    return Object.entries(claims ?? {}).map(([key, value]) => ({
+      key,
+      value: (key === 'exp' || key === 'iat') && typeof value === 'number'
+        ? `${value} (${this.formatEpoch(value)})`
+        : typeof value === 'string' ? value : JSON.stringify(value),
+    }));
+  }
+
+  expiryLabel(epochSeconds: number | null): string {
+    return epochSeconds ? `alle ${this.formatEpoch(epochSeconds)}` : 'a breve';
+  }
+
+  private formatEpoch(epochSeconds: number): string {
+    return new Date(epochSeconds * 1000).toLocaleString('it-IT');
   }
 
   list(values?: string[]): string {

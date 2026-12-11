@@ -273,3 +273,47 @@ def test_test_access_is_available_only_to_admins_when_enabled(monkeypatch):
 
     assert _test_access_client(monkeypatch, enabled=False).get("/api/v1/me/test-access").status_code == 404
     assert _test_access_client(monkeypatch, roles=set()).get("/api/v1/me/test-access").status_code == 404
+
+
+def test_test_access_returns_full_sso_token_and_diagnostic_claims(monkeypatch):
+    import jwt
+    from routes.api_v1 import auth
+
+    token = jwt.encode(
+        {
+            "iss": "https://sso.test.si.cnr.it/auth/realms/cnr",
+            "azp": "selezioni",
+            "exp": 4102444800,
+            "username_cnr": "mario.rossi",
+            "is_cnr_user": True,
+            "name": "campo non diagnostico",
+        },
+        "chiave-di-test-lunga-almeno-32-byte",
+        algorithm="HS256",
+    )
+    monkeypatch.setattr(auth, "ensure_fresh_access_token", lambda skew_sec=60: token)
+
+    payload = _test_access_client(monkeypatch).get("/api/v1/me/test-access").get_json()
+
+    assert payload["oidc_access_token"] == token
+    assert payload["oidc_claims"] == {
+        "iss": "https://sso.test.si.cnr.it/auth/realms/cnr",
+        "azp": "selezioni",
+        "exp": 4102444800,
+        "username_cnr": "mario.rossi",
+        "is_cnr_user": True,
+    }
+    assert payload["selezioni_online_url"].startswith("https://")
+
+
+def test_test_access_without_sso_token_returns_empty_sso_fields(monkeypatch):
+    from routes.api_v1 import auth
+
+    monkeypatch.setattr(auth, "ensure_fresh_access_token", lambda skew_sec=60: None)
+
+    payload = _test_access_client(monkeypatch).get("/api/v1/me/test-access").get_json()
+
+    assert payload["cookie_value"]
+    assert payload["oidc_access_token"] is None
+    assert payload["oidc_expires_at"] is None
+    assert payload["oidc_claims"] == {}

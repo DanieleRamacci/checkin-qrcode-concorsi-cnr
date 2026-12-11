@@ -1,5 +1,7 @@
+import os
 from functools import wraps
 
+import jwt
 from flask import Blueprint, current_app, jsonify, request, session
 
 from routes.api_v1.csrf import get_csrf_token
@@ -34,6 +36,25 @@ def _profiles_for_user(email: str, roles: set[str]) -> list[str]:
 
 
 auth_api_bp = Blueprint("api_v1_auth", __name__)
+
+# Campi del token SSO utili a capire perché un servizio esterno lo accetta o lo
+# rifiuta (emittente, client, destinatario, scadenza, riconoscimento utente CNR).
+_DIAGNOSTIC_CLAIMS = (
+    "iss", "azp", "aud", "exp", "iat",
+    "preferred_username", "username_cnr", "is_cnr_user", "email",
+)
+
+
+def _token_claims_summary(token: str | None) -> dict:
+    """Campi diagnostici del token, letti senza verificarne la firma: il token
+    viene dalla sessione dell'utente ed è già stato validato al login."""
+    if not token:
+        return {}
+    try:
+        payload = jwt.decode(token, options={"verify_signature": False})
+    except jwt.PyJWTError:
+        return {}
+    return {key: payload[key] for key in _DIAGNOSTIC_CLAIMS if key in payload}
 
 
 def api_auth_required(view):
@@ -107,12 +128,19 @@ def test_access():
     if not cookie_value:
         return error_response("authentication_required", "Cookie di sessione non trovato.", 401)
     current_app.logger.warning("[api-test] accesso API di test mostrato a %s", email)
+    # Token SSO dell'utente, rinnovato se in scadenza: serve per provare a mano
+    # le API di Selezioni Online con gli stessi permessi dell'utente.
+    oidc_token = ensure_fresh_access_token(skew_sec=60)
     response = jsonify(
         base_url=request.host_url.rstrip("/") + "/api/v1",
         cookie_name=cookie_name,
         cookie_value=cookie_value,
         csrf_header="X-CSRF-Token",
         csrf_token=get_csrf_token(),
+        oidc_access_token=oidc_token,
+        oidc_expires_at=session.get("expires_at") if oidc_token else None,
+        oidc_claims=_token_claims_summary(oidc_token),
+        selezioni_online_url=os.environ.get("BASE_URL", "https://cool-jconon.test.si.cnr.it").rstrip("/"),
     )
     response.headers["Cache-Control"] = "no-store"
     return response
